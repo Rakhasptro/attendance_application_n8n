@@ -1,10 +1,10 @@
 package id.ac.ubharajaya.sistemakademik.presentation.absensi
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import id.ac.ubharajaya.sistemakademik.data.model.AbsensiData
-import id.ac.ubharajaya.sistemakademik.data.repository.AbsensiRepository
+import id.ac.ubharajaya.sistemakademik.data.repository.AttendanceRepository
 import id.ac.ubharajaya.sistemakademik.data.repository.AuthRepository
 import id.ac.ubharajaya.sistemakademik.data.repository.LocationRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,7 +14,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class AbsensiViewModel(
-    private val repository: AbsensiRepository = AbsensiRepository(),
+    private val context: Context,
+    private val attendanceRepository: AttendanceRepository,
     private val authRepository: AuthRepository,
     private val locationRepository: LocationRepository = LocationRepository()
 ) : ViewModel() {
@@ -143,44 +144,41 @@ class AbsensiViewModel(
             return
         }
 
-        val data = AbsensiData(
-            npm = currentState.npm,
-            nama = currentState.nama,
-            mataKuliah = currentState.mataKuliah,
-            latitude = currentState.latitude,
-            longitude = currentState.longitude,
-            timestamp = currentTime,
-            foto = currentState.foto
-        )
-
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true) }
 
-            repository.kirimAbsensi(data)
-                .onSuccess { success ->
-                    _state.update {
-                        it.copy(
-                            isLoading = false,
-                            successMessage = if (success) "Absensi diterima" else "Absensi ditolak",
-                            error = null,
-                            // Reset foto setelah berhasil kirim untuk mencegah spam
-                            foto = if (success) null else it.foto,
-                            // Update timestamp untuk cooldown
-                            lastSubmitTime = if (success) currentTime else it.lastSubmitTime,
-                            canSubmit = !success // Disable submit jika berhasil (sampai ambil foto baru)
-                        )
-                    }
+            val result = attendanceRepository.submitAttendance(
+                studentId = currentState.npm,
+                studentName = currentState.nama,
+                courseName = currentState.mataKuliah,
+                photo = currentState.foto!!,
+                latitude = currentState.latitude!!,
+                longitude = currentState.longitude!!,
+                locationName = currentState.locationValidation?.nearestPoint?.name ?: "Unknown",
+                distanceMeter = currentState.locationValidation?.distanceInMeters?.toInt() ?: 0,
+                isLocationValid = currentState.isLocationValid
+            )
+
+            if (result.isSuccess) {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        successMessage = "Absensi berhasil disimpan",
+                        error = null,
+                        foto = null, // Reset foto setelah berhasil
+                        lastSubmitTime = currentTime,
+                        canSubmit = false
+                    )
                 }
-                .onFailure { _ ->
-                    _state.update {
-                        it.copy(
-                            isLoading = false,
-                            error = "Absensi Gagal Terkirim",
-                            successMessage = null
-                            // Foto TIDAK di-reset jika gagal, bisa coba kirim ulang
-                        )
-                    }
+            } else {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        error = "Gagal menyimpan absensi: ${result.exceptionOrNull()?.message}",
+                        successMessage = null
+                    )
                 }
+            }
         }
     }
 
